@@ -1,33 +1,31 @@
-import { WebGPURenderer } from './WebGPURenderer.js';
-
 export class VoxelWorld {
     constructor() {
-        // Massive Chunk: 384x128x384
-        this.sizeX = 384;
+        // Increased world size
+        this.sizeX = 512;
         this.sizeY = 128;
-        this.sizeZ = 384;
+        this.sizeZ = 512;
         this.totalVoxels = this.sizeX * this.sizeY * this.sizeZ;
         
         console.log(`VoxelWorld: Generating world (${this.sizeX}x${this.sizeY}x${this.sizeZ})...`);
-        // Data: 0=Air, 1=Grass, 2=Stone, 3=Dirt, 4=Wood, 5=Leaves
         this.data = new Uint32Array(this.totalVoxels);
         this.generateTerrain();
     }
 
     generateTerrain() {
         console.time("TerrainGen");
-        // Pre-calculate 2D heightmap
+        // Simple heightmap gen
         const heightMap = new Uint8Array(this.sizeX * this.sizeZ);
         
+        // Pseudo-random function
         const noise = (x, z) => {
             const s = Math.sin;
             const c = Math.cos;
-            const sx = x * 0.02;
-            const sz = z * 0.02;
+            const sx = x * 0.015;
+            const sz = z * 0.015;
             
-            let val = s(sx) * 20 + c(sz) * 20;
-            val += s(sx * 2.5 + sz * 1.5) * 10;
-            val += s(sx * 5 + sz * 3) * 5;
+            let val = s(sx) * 25 + c(sz) * 25;
+            val += s(sx * 3 + sz * 2) * 10;
+            val += s(sx * 6 + sz * 4) * 4;
             return val;
         };
         
@@ -47,17 +45,21 @@ export class VoxelWorld {
                 const height = heightMap[x + z * this.sizeX];
                 let currentIdx = x + z * strideZ;
                 
+                // Fill column
                 for (let y = 0; y < this.sizeY; y++) {
-                    if (y === height) this.data[currentIdx] = 1; // Grass
-                    else if (y > height - 5 && y < height) this.data[currentIdx] = 3; // Dirt
-                    else if (y <= height - 5) this.data[currentIdx] = 2; // Stone
+                    let type = 0;
+                    if (y === height) type = 1; // Grass
+                    else if (y > height - 4 && y < height) type = 3; // Dirt
+                    else if (y <= height - 4) type = 2; // Stone
+                    
+                    if (type !== 0) this.data[currentIdx] = type;
                     
                     currentIdx += strideY;
                 }
 
-                // Trees
+                // Trees (scattered)
                 if (x > 5 && x < this.sizeX - 5 && z > 5 && z < this.sizeZ - 5) {
-                     if (height > 25 && ((x * 31 + z * 17) % 150) === 0) {
+                     if (height > 20 && ((x * 47 + z * 19) % 200) === 0) {
                          this.addTree(x, height + 1, z);
                      }
                 }
@@ -114,7 +116,7 @@ export class VoxelWorld {
         let tMaxY = (stepY > 0 ? y + 1 - origin[1] : origin[1] - y) * tDeltaY;
         let tMaxZ = (stepZ > 0 ? z + 1 - origin[2] : origin[2] - z) * tDeltaZ;
 
-        let lastAxis = -1; // 0=x, 1=y, 2=z
+        let lastAxis = -1; 
 
         while (t < maxDist) {
             const v = this.getVoxel(x, y, z);

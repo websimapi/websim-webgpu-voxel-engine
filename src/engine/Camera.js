@@ -1,15 +1,15 @@
 import { vec3, mat4, quat } from 'gl-matrix';
 
 export class Camera {
-    constructor(canvas) {
-        // Center of the new 384x128x384 world
-        this.position = vec3.fromValues(192, 60, 192);
+    constructor(canvas, world) {
+        // Center of the world
+        this.position = vec3.fromValues(world.sizeX / 2, 80, world.sizeZ / 2);
         this.quaternion = quat.create();
         this.canvas = canvas;
         
-        this.fov = 60 * Math.PI / 180;
+        this.fov = 70 * Math.PI / 180;
         this.near = 0.1;
-        this.far = 1000.0; 
+        this.far = 1200.0; // Increased render distance
 
         this.pitch = 0;
         this.yaw = 0;
@@ -18,8 +18,8 @@ export class Camera {
         this.projectionMatrix = mat4.create();
         this.updateProjection();
         
-        // Sun direction (used for lighting)
-        this.sunDir = vec3.fromValues(0.3, 0.8, 0.5);
+        // Sun direction
+        this.sunDir = vec3.fromValues(0.4, 0.7, 0.3);
         vec3.normalize(this.sunDir, this.sunDir);
     }
 
@@ -29,7 +29,6 @@ export class Camera {
     }
 
     update(dt) {
-        // Construct quaternion from yaw/pitch
         const qYaw = quat.create();
         quat.setAxisAngle(qYaw, [0, 1, 0], this.yaw);
         
@@ -38,7 +37,6 @@ export class Camera {
         
         quat.multiply(this.quaternion, qYaw, qPitch);
         
-        // View Matrix
         const target = vec3.create();
         vec3.transformQuat(target, [0, 0, -1], this.quaternion);
         vec3.add(target, this.position, target);
@@ -51,15 +49,14 @@ export class Camera {
         this.yaw -= dx * sensitivity;
         this.pitch -= dy * sensitivity;
         
-        // Clamp pitch
-        this.pitch = Math.max(-Math.PI/2 + 0.1, Math.min(Math.PI/2 - 0.1, this.pitch));
+        this.pitch = Math.max(-Math.PI/2 + 0.05, Math.min(Math.PI/2 - 0.05, this.pitch));
     }
 
     move(x, z, dt) {
-        const speed = 20.0;
+        const speed = 25.0; // Faster movement for large world
         const forward = vec3.create();
         vec3.transformQuat(forward, [0, 0, -1], this.quaternion);
-        forward[1] = 0; // Flatten
+        forward[1] = 0;
         vec3.normalize(forward, forward);
         
         const right = vec3.create();

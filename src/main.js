@@ -8,7 +8,7 @@ async function main() {
     
     // Initialize Systems
     const world = new VoxelWorld();
-    const camera = new Camera(canvas);
+    const camera = new Camera(canvas, world);
     const input = new Input(canvas, camera);
     const renderer = new WebGPURenderer(canvas, world, camera);
 
@@ -19,9 +19,11 @@ async function main() {
         }
         await renderer.init();
         console.log("Main: Initialization successful. Starting loop.");
-        document.getElementById('init-overlay').classList.add('hidden');
+        const overlay = document.getElementById('init-overlay');
+        if (overlay) overlay.classList.add('hidden');
     } catch (e) {
-        document.getElementById('status-text').innerText = "Error: " + e.message;
+        const statusText = document.getElementById('status-text');
+        if (statusText) statusText.innerText = "Error: " + e.message;
         console.error("Main: Initialization failed", e);
         return;
     }
@@ -30,11 +32,16 @@ async function main() {
     renderer.updateVoxels();
 
     // Stats
-    let lastTime = 0;
+    let lastTime = performance.now();
     const fpsElem = document.getElementById('fps');
+    const voxelElem = document.getElementById('voxel-count');
+    const drawElem = document.getElementById('draw-count');
     
+    let frameCount = 0;
+    let accumTime = 0;
+
     function loop(timestamp) {
-        const dt = (timestamp - lastTime) / 1000;
+        const dt = Math.min((timestamp - lastTime) / 1000, 0.1); // Cap dt
         lastTime = timestamp;
         
         // Input Logic
@@ -43,7 +50,7 @@ async function main() {
         // Interaction Logic
         if (actions.break || actions.place) {
             const fwd = camera.getForwardVector();
-            const hit = world.raycast(camera.position, fwd, 6);
+            const hit = world.raycast(camera.position, fwd, 8);
             
             if (hit) {
                 if (actions.break) {
@@ -56,9 +63,9 @@ async function main() {
                     const nz = hit.position[2] + hit.normal[2];
                     
                     // Don't suffocate self
-                    const dist = Math.hypot(nx - camera.position[0], ny - camera.position[1], nz - camera.position[2]);
+                    const dist = Math.hypot(nx + 0.5 - camera.position[0], ny + 0.5 - camera.position[1], nz + 0.5 - camera.position[2]);
                     
-                    if (dist > 1.5) {
+                    if (dist > 1.0) {
                         world.setVoxel(nx, ny, nz, 2); // Place stone
                         renderer.updateVoxels();
                     }
@@ -69,7 +76,16 @@ async function main() {
         camera.update(dt);
         renderer.render(timestamp / 1000);
         
-        fpsElem.innerText = Math.round(1/dt);
+        // Stats
+        frameCount++;
+        accumTime += dt;
+        if (accumTime > 0.5) {
+            if (fpsElem) fpsElem.innerText = Math.round(frameCount / accumTime);
+            if (voxelElem) voxelElem.innerText = world.totalVoxels.toLocaleString();
+            if (drawElem && renderer.instanceCount) drawElem.innerText = renderer.instanceCount.toLocaleString();
+            frameCount = 0;
+            accumTime = 0;
+        }
         
         requestAnimationFrame(loop);
     }
@@ -77,13 +93,15 @@ async function main() {
     requestAnimationFrame(loop);
     
     // Handle resize
-    window.addEventListener('resize', () => {
+    const onResize = () => {
         const dpr = Math.min(window.devicePixelRatio, 2);
         canvas.width = canvas.clientWidth * dpr;
         canvas.height = canvas.clientHeight * dpr;
         camera.updateProjection();
-        renderer.createDepthBuffer(); // Recreate depth buffer on resize
-    });
+        renderer.createDepthBuffer();
+    };
+    window.addEventListener('resize', onResize);
+    onResize();
 }
 
 main();

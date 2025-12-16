@@ -1,4 +1,4 @@
-import { mat4, vec3 } from 'gl-matrix';
+import { mat4 } from 'gl-matrix';
 
 export class WebGPURenderer {
     constructor(canvas, world, camera) {
@@ -10,7 +10,6 @@ export class WebGPURenderer {
         this.context = null;
         this.format = navigator.gpu ? navigator.gpu.getPreferredCanvasFormat() : 'bgra8unorm';
         
-        // Resources
         this.uniformBuffer = null;
         this.voxelBuffer = null;
         this.instanceBuffer = null;
@@ -19,6 +18,7 @@ export class WebGPURenderer {
         
         this.pipelines = {};
         this.bindGroups = {};
+        this.instanceCount = 0;
     }
 
     async init() {
@@ -27,7 +27,7 @@ export class WebGPURenderer {
         if (!this.adapter) throw new Error("No Adapter");
         this.device = await this.adapter.requestDevice({
             requiredLimits: {
-                maxStorageBufferBindingSize: 256 * 1024 * 1024, // 256MB
+                maxStorageBufferBindingSize: 256 * 1024 * 1024,
                 maxBufferSize: 256 * 1024 * 1024
             }
         });
@@ -39,12 +39,9 @@ export class WebGPURenderer {
             alphaMode: 'premultiplied'
         });
 
-        // Load Assets
         await this.loadTexture();
-
-        // Setup
         this.createBuffers();
-        await this.createPipelines(); // Wait for compilation
+        await this.createPipelines();
         this.createBindGroups();
         this.createDepthBuffer();
     }
@@ -52,7 +49,10 @@ export class WebGPURenderer {
     async loadTexture() {
         const img = new Image();
         img.src = '/atlas.png';
-        await new Promise(r => img.onload = r);
+        await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+        });
         
         const source = await createImageBitmap(img);
         this.texture = this.device.createTexture({
@@ -72,33 +72,38 @@ export class WebGPURenderer {
     }
 
     createBuffers() {
-        // 1. Uniforms: ViewProj (64), View(64), Proj(64), CamPos(16), SunDir(16) -> 224 bytes aligned to 256
+        // Uniforms: ViewProj, View, Proj, CamPos, SunDir -> aligned 256
         this.uniformBuffer = this.device.createBuffer({
             size: 256,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
 
-        // 2. Voxels
+        // Voxels: size * 4 bytes
         const voxelSize = this.world.totalVoxels * 4; 
         this.voxelBuffer = this.device.createBuffer({
             size: voxelSize,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
         });
-        // Initial upload done in updateVoxels
 
-        // 3. Instances
+        // Instances: Max 2M instances * 32 bytes = 64MB
         this.instanceBuffer = this.device.createBuffer({
-            size: 2000000 * 32, // 64MB
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX
-        });
-
-        // 4. Indirect
-        this.indirectBuffer = this.device.createBuffer({
-            size: 16, // 4 u32s
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST
+            size: 2000000 * 32, 
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC
         });
         
-        // Initialize Indirect Args: vertex_count=36, instance_count=0, first_vertex=0, first_instance=0
+        // Readback buffer for stats
+        this.readbackBuffer = this.device.createBuffer({
+            size: 4,
+            usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST
+        });
+
+        // Indirect Draw Buffer
+        this.indirectBuffer = this.device.createBuffer({
+            size: 16, // 4 u32s
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
+        });
+        
+        // Initialize: vert_count=36, inst_count=0, first_vert=0, first_inst=0
         const indirectData = new Uint32Array([36, 0, 0, 0]);
         this.device.queue.writeBuffer(this.indirectBuffer, 0, indirectData);
     }
@@ -118,7 +123,6 @@ export class WebGPURenderer {
             code: await (await fetch('./src/shaders/main.wgsl')).text()
         });
         
-        // Layouts
         this.bindGroupLayouts = {};
         
         this.bindGroupLayouts.common = this.device.createBindGroupLayout({
@@ -129,8 +133,7 @@ export class WebGPURenderer {
             entries: [
                 { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
                 { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-                { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-                { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }
+                { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }
             ]
         });
 
@@ -175,8 +178,7 @@ export class WebGPURenderer {
             entries: [
                 { binding: 0, resource: this.sampler },
                 { binding: 1, resource: this.texture.createView() },
-                { binding: 2, resource: { buffer: this.instanceBuffer } },
-                { binding: 3, resource: { buffer: this.voxelBuffer } }
+                { binding: 2, resource: { buffer: this.instanceBuffer } }
             ]
         });
 
@@ -191,15 +193,14 @@ export class WebGPURenderer {
     }
 
     updateVoxels() {
+        if(!this.device) return;
         this.device.queue.writeBuffer(this.voxelBuffer, 0, this.world.data);
     }
 
     render(time) {
         if (!this.device) return;
 
-        // Update Uniforms
-        const uniforms = new Float32Array(64); // Temp size
-        // ViewProj
+        // Uniforms
         const viewProj = mat4.create();
         mat4.multiply(viewProj, this.camera.projectionMatrix, this.camera.viewMatrix);
         
@@ -211,17 +212,15 @@ export class WebGPURenderer {
 
         const commandEncoder = this.device.createCommandEncoder();
 
-        // 1. Reset Indirect Buffer Count
-        // We only reset the instance count (offset 4) to 0
+        // 1. Reset instance count in indirect buffer
         const zero = new Uint32Array([0]);
         this.device.queue.writeBuffer(this.indirectBuffer, 4, zero);
 
-        // 2. Compute Pass (Culling)
+        // 2. Compute Pass
         const compPass = commandEncoder.beginComputePass();
         compPass.setPipeline(this.pipelines.compute);
         compPass.setBindGroup(0, this.bindGroups.common);
         compPass.setBindGroup(1, this.bindGroups.compute);
-        // Dispatch threads: sizeX, sizeY, sizeZ / workgroup size (8,8,4)
         compPass.dispatchWorkgroups(
             Math.ceil(this.world.sizeX / 8), 
             Math.ceil(this.world.sizeY / 8), 
@@ -233,7 +232,7 @@ export class WebGPURenderer {
         const passEncoder = commandEncoder.beginRenderPass({
             colorAttachments: [{
                 view: this.context.getCurrentTexture().createView(),
-                clearValue: { r: 0.6, g: 0.7, b: 0.9, a: 1.0 },
+                clearValue: { r: 0.5, g: 0.6, b: 0.8, a: 1.0 },
                 loadOp: 'clear',
                 storeOp: 'store',
             }],
@@ -251,8 +250,21 @@ export class WebGPURenderer {
         passEncoder.drawIndirect(this.indirectBuffer, 0);
         passEncoder.end();
 
+        // Optional: Readback stats every now and then
+        if (Math.random() < 0.05 && this.readbackBuffer.mapState === 'unmapped') {
+           commandEncoder.copyBufferToBuffer(this.indirectBuffer, 4, this.readbackBuffer, 0, 4);
+        }
+
         this.device.queue.submit([commandEncoder.finish()]);
+
+        // Process readback
+        if (this.readbackBuffer.mapState === 'unmapped' && Math.random() < 0.05) {
+             this.readbackBuffer.mapAsync(GPUMapMode.READ).then(() => {
+                 const array = new Uint32Array(this.readbackBuffer.getMappedRange());
+                 this.instanceCount = array[0];
+                 this.readbackBuffer.unmap();
+             });
+        }
     }
 }
-```Summary: Rewrote the core engine files to fix the "Unexpected end of input" syntax errors caused by file truncation. Implemented VoxelWorld generation, Camera logic, WebGPU renderer initialization/loop, and a complete WGSL shader with compute-based face culling and raytraced shadows. No partial "existing code" blocks were used.
 
