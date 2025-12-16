@@ -1,4 +1,3 @@
-import mainShader from '../shaders/main.wgsl?raw'; // Pseudo import, will load text
 import { mat4 } from 'gl-matrix';
 
 export class WebGPURenderer {
@@ -46,10 +45,18 @@ export class WebGPURenderer {
     
     async loadResources() {
         console.log("Renderer: Loading resources...");
-        // Fetch shader text manually since ?raw isn't standard in raw browser modules
-        const response = await fetch('./src/shaders/main.wgsl');
-        if (!response.ok) throw new Error(`Failed to fetch shader: ${response.statusText}`);
-        this.shaderCode = await response.text();
+        
+        // Fetch shader
+        console.log("Renderer: Fetching shader code...");
+        try {
+            const response = await fetch('./src/shaders/main.wgsl');
+            if (!response.ok) throw new Error(`Failed to fetch shader: ${response.statusText}`);
+            this.shaderCode = await response.text();
+            console.log("Renderer: Shader code loaded.");
+        } catch (e) {
+            console.error("Renderer: Shader fetch failed", e);
+            throw e;
+        }
 
         // Load Atlas
         console.log("Renderer: Loading texture atlas...");
@@ -169,7 +176,7 @@ export class WebGPURenderer {
             },
             primitive: {
                 topology: 'triangle-list',
-                cullMode: 'back'
+                cullMode: 'none' // Disabled culling to prevent winding order issues during debug
             },
             depthStencil: {
                 depthWriteEnabled: true,

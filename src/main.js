@@ -14,11 +14,14 @@ async function main() {
 
     try {
         console.log("Main: Starting initialization...");
+        if (!navigator.gpu) {
+            throw new Error("WebGPU is not supported in this browser.");
+        }
         await renderer.init();
         console.log("Main: Initialization successful. Starting loop.");
         document.getElementById('init-overlay').classList.add('hidden');
     } catch (e) {
-        document.getElementById('status-text').innerText = "WebGPU Error: " + e.message;
+        document.getElementById('status-text').innerText = "Error: " + e.message;
         console.error("Main: Initialization failed", e);
         return;
     }
