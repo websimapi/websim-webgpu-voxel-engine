@@ -29,11 +29,13 @@ struct IndirectArgs {
 
 @group(0) @binding(0) var<uniform> camera: CameraUniforms;
 @group(0) @binding(1) var<storage, read> voxels: array<u32>;
-@group(0) @binding(2) var<storage, read_write> instances_write: Instances;
-@group(0) @binding(3) var<storage, read_write> indirect: IndirectArgs;
-@group(0) @binding(4) var mySampler: sampler;
-@group(0) @binding(5) var myTexture: texture_2d<f32>;
-@group(0) @binding(6) var<storage, read> instances_read: Instances;
+@group(0) @binding(2) var mySampler: sampler;
+@group(0) @binding(3) var myTexture: texture_2d<f32>;
+
+@group(1) @binding(0) var<storage, read_write> instances_write: Instances;
+@group(1) @binding(1) var<storage, read_write> indirect: IndirectArgs;
+
+@group(2) @binding(0) var<storage, read> instances_read: Instances;
 
 fn get_idx(x: u32, y: u32, z: u32) -> u32 {
     let s = vec3<u32>(camera.world_size.xyz);
@@ -161,7 +163,7 @@ fn fragmentMain(in: VertexOutput) -> @location(0) vec4<f32> {
     
     // Simple fog
     let dist = distance(in.world_pos, camera.position);
-    let fog = clamp((dist - 200.0) / 200.0, 0.0, 1.0);
+    let fog = clamp((dist - 500.0) / 500.0, 0.0, 1.0);
     let sky = vec3<f32>(0.5, 0.7, 0.95);
     
     return vec4<f32>(mix(texColor.rgb * brightness, sky, fog), 1.0);

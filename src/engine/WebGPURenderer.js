@@ -12,7 +12,12 @@ export class WebGPURenderer {
         // Resources
         this.pipeline = null;
         this.computePipeline = null;
-        this.bindGroup = null;
+        
+        // Bind Groups
+        this.commonBindGroup = null;
+        this.computeBindGroup = null;
+        this.renderBindGroup = null;
+        this.emptyBindGroup = null;
         
         this.voxelBuffer = null;
         this.instanceBuffer = null;
@@ -113,30 +118,53 @@ export class WebGPURenderer {
             code: shaderCode
         });
 
-        // Bind Group Layout
-        this.bindGroupLayout = this.device.createBindGroupLayout({
+        // --- Layouts ---
+        
+        // Group 0: Common (Uniforms, Voxels, Textures)
+        this.commonLayout = this.device.createBindGroupLayout({
             entries: [
                 { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
                 { binding: 1, visibility: GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, // Write
-                { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, // Indirect
-                { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-                { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-                { binding: 6, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } } // Read
+                { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+                { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: {} }
             ]
         });
 
-        this.pipelineLayout = this.device.createPipelineLayout({
-            bindGroupLayouts: [this.bindGroupLayout]
+        // Group 1: Compute Writes (Instances, Indirect)
+        this.computeLayout = this.device.createBindGroupLayout({
+            entries: [
+                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, // Instances Write
+                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }  // Indirect Write
+            ]
+        });
+
+        // Group 2: Render Reads (Instances)
+        this.renderLayout = this.device.createBindGroupLayout({
+            entries: [
+                { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } } // Instances Read
+            ]
+        });
+        
+        // Empty Layout (For slot 1 in Render Pipeline)
+        this.emptyLayout = this.device.createBindGroupLayout({ entries: [] });
+
+        // --- Pipelines ---
+
+        const computePipelineLayout = this.device.createPipelineLayout({
+            bindGroupLayouts: [this.commonLayout, this.computeLayout]
         });
 
         this.computePipeline = this.device.createComputePipeline({
-            layout: this.pipelineLayout,
+            layout: computePipelineLayout,
             compute: { module: shaderModule, entryPoint: 'computeMain' }
         });
 
+        const renderPipelineLayout = this.device.createPipelineLayout({
+            bindGroupLayouts: [this.commonLayout, this.emptyLayout, this.renderLayout]
+        });
+
         this.pipeline = this.device.createRenderPipeline({
-            layout: this.pipelineLayout,
+            layout: renderPipelineLayout,
             vertex: {
                 module: shaderModule,
                 entryPoint: 'vertexMain'
@@ -154,17 +182,36 @@ export class WebGPURenderer {
             }
         });
 
-        this.bindGroup = this.device.createBindGroup({
-            layout: this.bindGroupLayout,
+        // --- Bind Groups ---
+
+        this.commonBindGroup = this.device.createBindGroup({
+            layout: this.commonLayout,
             entries: [
                 { binding: 0, resource: { buffer: this.uniformBuffer } },
                 { binding: 1, resource: { buffer: this.voxelBuffer } },
-                { binding: 2, resource: { buffer: this.instanceBuffer } },
-                { binding: 3, resource: { buffer: this.indirectBuffer } },
-                { binding: 4, resource: this.sampler },
-                { binding: 5, resource: this.texture.createView() },
-                { binding: 6, resource: { buffer: this.instanceBuffer } }
+                { binding: 2, resource: this.sampler },
+                { binding: 3, resource: this.texture.createView() }
             ]
+        });
+
+        this.computeBindGroup = this.device.createBindGroup({
+            layout: this.computeLayout,
+            entries: [
+                { binding: 0, resource: { buffer: this.instanceBuffer } },
+                { binding: 1, resource: { buffer: this.indirectBuffer } }
+            ]
+        });
+
+        this.renderBindGroup = this.device.createBindGroup({
+            layout: this.renderLayout,
+            entries: [
+                { binding: 0, resource: { buffer: this.instanceBuffer } }
+            ]
+        });
+
+        this.emptyBindGroup = this.device.createBindGroup({
+            layout: this.emptyLayout,
+            entries: []
         });
     }
 
@@ -205,7 +252,8 @@ export class WebGPURenderer {
 
             const pass = commandEncoder.beginComputePass();
             pass.setPipeline(this.computePipeline);
-            pass.setBindGroup(0, this.bindGroup);
+            pass.setBindGroup(0, this.commonBindGroup);
+            pass.setBindGroup(1, this.computeBindGroup);
             pass.dispatchWorkgroups(
                 Math.ceil(this.world.sizeX / 8),
                 Math.ceil(this.world.sizeY / 8),
@@ -230,7 +278,9 @@ export class WebGPURenderer {
         });
 
         pass.setPipeline(this.pipeline);
-        pass.setBindGroup(0, this.bindGroup);
+        pass.setBindGroup(0, this.commonBindGroup);
+        pass.setBindGroup(1, this.emptyBindGroup); // Placeholder for Group 1
+        pass.setBindGroup(2, this.renderBindGroup); // Actual Render Group
         pass.drawIndirect(this.indirectBuffer, 0);
         pass.end();
 
