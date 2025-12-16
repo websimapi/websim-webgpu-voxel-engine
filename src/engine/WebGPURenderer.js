@@ -279,8 +279,8 @@ export class WebGPURenderer {
 
         if (this.dirty) {
             this.dirty = false;
-            // Reset indirect args: vertex_count=6, instance_count=0, first_vertex=0, first_instance=0
-            this.device.queue.writeBuffer(this.indirectBuffer, 0, new Uint32Array([6, 0, 0, 0]));
+            // Reset indirect args: vertex_count=36, instance_count=0, first_vertex=0, first_instance=0
+            this.device.queue.writeBuffer(this.indirectBuffer, 0, new Uint32Array([36, 0, 0, 0]));
 
             const pass = commandEncoder.beginComputePass();
             pass.setPipeline(this.computePipeline);
