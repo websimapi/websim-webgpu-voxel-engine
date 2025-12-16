@@ -19,6 +19,7 @@ async function main() {
         }
         await renderer.init();
         console.log("Main: Initialization successful. Starting loop.");
+        
         const overlay = document.getElementById('init-overlay');
         if (overlay) overlay.classList.add('hidden');
     } catch (e) {
@@ -35,7 +36,6 @@ async function main() {
     let lastTime = performance.now();
     const fpsElem = document.getElementById('fps');
     const voxelElem = document.getElementById('voxel-count');
-    const drawElem = document.getElementById('draw-count');
     
     let frameCount = 0;
     let accumTime = 0;
@@ -53,11 +53,11 @@ async function main() {
             const hit = world.raycast(camera.position, fwd, 8);
             
             if (hit) {
+                let modified = false;
                 if (actions.break) {
                     world.setVoxel(hit.position[0], hit.position[1], hit.position[2], 0);
-                    renderer.updateVoxels(); // Trigger GPU upload
+                    modified = true;
                 } else if (actions.place) {
-                    // Place adjacent
                     const nx = hit.position[0] + hit.normal[0];
                     const ny = hit.position[1] + hit.normal[1];
                     const nz = hit.position[2] + hit.normal[2];
@@ -67,8 +67,12 @@ async function main() {
                     
                     if (dist > 1.0) {
                         world.setVoxel(nx, ny, nz, 2); // Place stone
-                        renderer.updateVoxels();
+                        modified = true;
                     }
+                }
+                
+                if (modified) {
+                    renderer.updateVoxels();
                 }
             }
         }
@@ -82,7 +86,6 @@ async function main() {
         if (accumTime > 0.5) {
             if (fpsElem) fpsElem.innerText = Math.round(frameCount / accumTime);
             if (voxelElem) voxelElem.innerText = world.totalVoxels.toLocaleString();
-            if (drawElem && renderer.instanceCount) drawElem.innerText = renderer.instanceCount.toLocaleString();
             frameCount = 0;
             accumTime = 0;
         }
