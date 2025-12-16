@@ -25,10 +25,16 @@ export class WebGPURenderer {
         if (!navigator.gpu) throw new Error("No WebGPU");
         this.adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
         if (!this.adapter) throw new Error("No Adapter");
+        // Request max available limits to prevent out-of-memory errors on mobile
+        const maxStorage = this.adapter.limits.maxStorageBufferBindingSize;
+        const maxBuffer = this.adapter.limits.maxBufferSize;
+        
+        console.log(`WebGPU: Max Storage Buffer: ${maxStorage}, Max Buffer: ${maxBuffer}`);
+        
         this.device = await this.adapter.requestDevice({
             requiredLimits: {
-                maxStorageBufferBindingSize: 256 * 1024 * 1024,
-                maxBufferSize: 256 * 1024 * 1024
+                maxStorageBufferBindingSize: maxStorage,
+                maxBufferSize: maxBuffer
             }
         });
         

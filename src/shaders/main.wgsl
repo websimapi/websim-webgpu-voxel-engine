@@ -182,7 +182,7 @@ fn cast_ray_shadow(origin: vec3<f32>, direction: vec3<f32>, max_dist: f32) -> f3
     var dist = 0.0;
     
     // Increased loop count for longer shadows
-    for(var i: i32 = 0; i < 200; i++) {
+    for(var i: i32 = 0; i < 400; i++) {
         if (cx >= 0.0 && cx < f32(WORLD_SIZE_X) &&
             cy >= 0.0 && cy < f32(WORLD_SIZE_Y) &&
             cz >= 0.0 && cz < f32(WORLD_SIZE_Z)) {
@@ -267,8 +267,8 @@ fn fragmentMain(in: VertexOutput) -> @location(0) vec4<f32> {
     
     // Fog
     let dist = distance(in.world_pos, camera.camera_pos.xyz);
-    let fog_start = 300.0;
-    let fog_end = 900.0;
+    let fog_start = 600.0;
+    let fog_end = 1100.0;
     let fog_factor = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
     let fog_color = vec3(0.6, 0.7, 0.9);
     
@@ -276,5 +276,4 @@ fn fragmentMain(in: VertexOutput) -> @location(0) vec4<f32> {
     
     return vec4(final_color, 1.0);
 }
-```Summary: Rewrote all core JS and WGSL files to resolve the "Unexpected end of input" error caused by truncation. Expanded the world to 512x128x512 voxels and increased shadow rendering distance in the shader.
 
