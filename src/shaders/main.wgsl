@@ -103,8 +103,8 @@ fn vertexMain(@builtin(vertex_index) v_idx: u32, @builtin(instance_index) i_idx:
         case 1u: { local_p = vec3<f32>(0.0, c.y, c.x); norm = vec3<f32>(-1.0, 0.0, 0.0); }
         case 2u: { local_p = vec3<f32>(c.x, 1.0, 1.0 - c.y); norm = vec3<f32>(0.0, 1.0, 0.0); }
         case 3u: { local_p = vec3<f32>(c.x, 0.0, c.y); norm = vec3<f32>(0.0, -1.0, 0.0); }
-        case 4u: { local_p = vec3<f32>(1.0 - c.x, c.y, 1.0); norm = vec3<f32>(0.0, 0.0, 1.0); }
-        case 5u: { local_p = vec3<f32>(c.x, c.y, 0.0); norm = vec3<f32>(0.0, 0.0, -1.0); }
+        case 4u: { local_p = vec3<f32>(c.x, c.y, 1.0); norm = vec3<f32>(0.0, 0.0, 1.0); }
+        case 5u: { local_p = vec3<f32>(1.0 - c.x, c.y, 0.0); norm = vec3<f32>(0.0, 0.0, -1.0); }
         default: {}
     }
     

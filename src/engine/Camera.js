@@ -3,7 +3,7 @@ import { vec3, mat4, quat } from 'gl-matrix';
 export class Camera {
     constructor(canvas, world) {
         // Center of the world
-        this.position = vec3.fromValues(world.sizeX / 2, 80, world.sizeZ / 2);
+        this.position = vec3.fromValues(world.sizeX / 2, 110, world.sizeZ / 2);
         this.quaternion = quat.create();
         this.canvas = canvas;
         
