@@ -1,9 +1,8 @@
-// ... existing code ...
+import { WebGPURenderer } from './WebGPURenderer.js';
+
 export class VoxelWorld {
-    constructor(device) {
-        this.device = device;
+    constructor() {
         // Massive Chunk: 384x128x384
-        // Increased from 128x64x128. Total voxels: ~18.8 million
         this.sizeX = 384;
         this.sizeY = 128;
         this.sizeZ = 384;
@@ -17,14 +16,12 @@ export class VoxelWorld {
 
     generateTerrain() {
         console.time("TerrainGen");
-        // Pre-calculate 2D heightmap to avoid repeating expensive noise in the inner loop
+        // Pre-calculate 2D heightmap
         const heightMap = new Uint8Array(this.sizeX * this.sizeZ);
         
         const noise = (x, z) => {
-            // Simple multi-octave noise approximation
             const s = Math.sin;
             const c = Math.cos;
-            // Scale coords down for larger features
             const sx = x * 0.02;
             const sz = z * 0.02;
             
@@ -34,47 +31,33 @@ export class VoxelWorld {
             return val;
         };
         
-        // Generate Heights
         for (let x = 0; x < this.sizeX; x++) {
             for (let z = 0; z < this.sizeZ; z++) {
                 const hBase = 40;
                 const h = hBase + noise(x, z);
-                // Clamp
                 heightMap[x + z * this.sizeX] = Math.floor(Math.max(1, Math.min(this.sizeY - 1, h)));
             }
         }
 
-        // Fill Voxels
-        let idx = 0;
-        // We iterate Y then X/Z for cache coherence if possible, but data is X + Y*SX + Z*SX*SY ? 
-        // Logic: getIndex(x,y,z) = x + y*sizeX + z*sizeX*sizeY.
-        // So Z is the major axis, then Y, then X.
-        // Let's iterate linearly to be fastest.
-        
-        // Actually, let's stick to X, Z loops and fill columns.
         const strideY = this.sizeX;
         const strideZ = this.sizeX * this.sizeY;
         
         for (let z = 0; z < this.sizeZ; z++) {
             for (let x = 0; x < this.sizeX; x++) {
                 const height = heightMap[x + z * this.sizeX];
-                
-                // Base index for this column (y=0)
                 let currentIdx = x + z * strideZ;
                 
                 for (let y = 0; y < this.sizeY; y++) {
-                    if (y == height) this.data[currentIdx] = 1; // Grass
+                    if (y === height) this.data[currentIdx] = 1; // Grass
                     else if (y > height - 5 && y < height) this.data[currentIdx] = 3; // Dirt
                     else if (y <= height - 5) this.data[currentIdx] = 2; // Stone
-                    // else 0 (Air) - Array is zero initialized
                     
                     currentIdx += strideY;
                 }
 
-                // Random Trees
-                if (x > 10 && x < this.sizeX - 10 && z > 10 && z < this.sizeZ - 10) {
-                     // Check 'hashed' random to be deterministic but fast
-                     if (height > 25 && ((x * 31 + z * 17) % 200) === 0) {
+                // Trees
+                if (x > 5 && x < this.sizeX - 5 && z > 5 && z < this.sizeZ - 5) {
+                     if (height > 25 && ((x * 31 + z * 17) % 150) === 0) {
                          this.addTree(x, height + 1, z);
                      }
                 }
@@ -82,5 +65,94 @@ export class VoxelWorld {
         }
         console.timeEnd("TerrainGen");
     }
-// ... existing code ...
+
+    addTree(x, y, z) {
+        const h = 5;
+        // Trunk
+        for (let i = 0; i < h; i++) {
+            this.setVoxel(x, y + i, z, 4);
+        }
+        // Leaves
+        for (let ly = h - 2; ly <= h + 1; ly++) {
+            for (let lx = -2; lx <= 2; lx++) {
+                for (let lz = -2; lz <= 2; lz++) {
+                    if (Math.abs(lx) + Math.abs(lz) + Math.abs(ly - h) < 4) {
+                        if (this.getVoxel(x + lx, y + ly, z + lz) === 0) {
+                            this.setVoxel(x + lx, y + ly, z + lz, 5);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    getVoxel(x, y, z) {
+        if (x < 0 || x >= this.sizeX || y < 0 || y >= this.sizeY || z < 0 || z >= this.sizeZ) return 0;
+        return this.data[x + y * this.sizeX + z * this.sizeX * this.sizeY];
+    }
+
+    setVoxel(x, y, z, val) {
+        if (x < 0 || x >= this.sizeX || y < 0 || y >= this.sizeY || z < 0 || z >= this.sizeZ) return;
+        this.data[x + y * this.sizeX + z * this.sizeX * this.sizeY] = val;
+    }
+
+    raycast(origin, direction, maxDist) {
+        let t = 0.0;
+        let x = Math.floor(origin[0]);
+        let y = Math.floor(origin[1]);
+        let z = Math.floor(origin[2]);
+        
+        const stepX = Math.sign(direction[0]);
+        const stepY = Math.sign(direction[1]);
+        const stepZ = Math.sign(direction[2]);
+        
+        const tDeltaX = direction[0] !== 0 ? Math.abs(1 / direction[0]) : 1e30;
+        const tDeltaY = direction[1] !== 0 ? Math.abs(1 / direction[1]) : 1e30;
+        const tDeltaZ = direction[2] !== 0 ? Math.abs(1 / direction[2]) : 1e30;
+        
+        let tMaxX = (stepX > 0 ? x + 1 - origin[0] : origin[0] - x) * tDeltaX;
+        let tMaxY = (stepY > 0 ? y + 1 - origin[1] : origin[1] - y) * tDeltaY;
+        let tMaxZ = (stepZ > 0 ? z + 1 - origin[2] : origin[2] - z) * tDeltaZ;
+
+        let lastAxis = -1; // 0=x, 1=y, 2=z
+
+        while (t < maxDist) {
+            const v = this.getVoxel(x, y, z);
+            if (v !== 0) {
+                let normal = [0, 0, 0];
+                if (lastAxis === 0) normal[0] = -stepX;
+                else if (lastAxis === 1) normal[1] = -stepY;
+                else if (lastAxis === 2) normal[2] = -stepZ;
+                return { position: [x, y, z], normal, voxel: v };
+            }
+
+            if (tMaxX < tMaxY) {
+                if (tMaxX < tMaxZ) {
+                    x += stepX;
+                    t = tMaxX;
+                    tMaxX += tDeltaX;
+                    lastAxis = 0;
+                } else {
+                    z += stepZ;
+                    t = tMaxZ;
+                    tMaxZ += tDeltaZ;
+                    lastAxis = 2;
+                }
+            } else {
+                if (tMaxY < tMaxZ) {
+                    y += stepY;
+                    t = tMaxY;
+                    tMaxY += tDeltaY;
+                    lastAxis = 1;
+                } else {
+                    z += stepZ;
+                    t = tMaxZ;
+                    tMaxZ += tDeltaZ;
+                    lastAxis = 2;
+                }
+            }
+        }
+        return null;
+    }
+}
 

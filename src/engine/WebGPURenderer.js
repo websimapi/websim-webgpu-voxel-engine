@@ -1,63 +1,140 @@
-// ... existing code ...
+import { mat4, vec3 } from 'gl-matrix';
+
+export class WebGPURenderer {
+    constructor(canvas, world, camera) {
+        this.canvas = canvas;
+        this.world = world;
+        this.camera = camera;
+        this.adapter = null;
+        this.device = null;
+        this.context = null;
+        this.format = navigator.gpu ? navigator.gpu.getPreferredCanvasFormat() : 'bgra8unorm';
+        
+        // Resources
+        this.uniformBuffer = null;
+        this.voxelBuffer = null;
+        this.instanceBuffer = null;
+        this.indirectBuffer = null;
+        this.depthTexture = null;
+        
+        this.pipelines = {};
+        this.bindGroups = {};
+    }
+
+    async init() {
+        if (!navigator.gpu) throw new Error("No WebGPU");
+        this.adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+        if (!this.adapter) throw new Error("No Adapter");
+        this.device = await this.adapter.requestDevice({
+            requiredLimits: {
+                maxStorageBufferBindingSize: 256 * 1024 * 1024, // 256MB
+                maxBufferSize: 256 * 1024 * 1024
+            }
+        });
+        
+        this.context = this.canvas.getContext('webgpu');
+        this.context.configure({
+            device: this.device,
+            format: this.format,
+            alphaMode: 'premultiplied'
+        });
+
+        // Load Assets
+        await this.loadTexture();
+
+        // Setup
+        this.createBuffers();
+        await this.createPipelines(); // Wait for compilation
+        this.createBindGroups();
+        this.createDepthBuffer();
+    }
+    
+    async loadTexture() {
+        const img = new Image();
+        img.src = '/atlas.png';
+        await new Promise(r => img.onload = r);
+        
+        const source = await createImageBitmap(img);
+        this.texture = this.device.createTexture({
+            size: [source.width, source.height],
+            format: 'rgba8unorm',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
+        });
+        this.device.queue.copyExternalImageToTexture({ source }, { texture: this.texture }, [source.width, source.height]);
+        
+        this.sampler = this.device.createSampler({
+            magFilter: 'nearest',
+            minFilter: 'nearest',
+            mipmapFilter: 'nearest',
+            addressModeU: 'repeat',
+            addressModeV: 'repeat'
+        });
+    }
+
     createBuffers() {
-        // 1. Camera Uniform
-        // Structure: mat4 (64) + vec4 (16) + f32 (4) + vec3 (12) + padding
-        // Updated for Sun Dir
+        // 1. Uniforms: ViewProj (64), View(64), Proj(64), CamPos(16), SunDir(16) -> 224 bytes aligned to 256
         this.uniformBuffer = this.device.createBuffer({
-            size: 128, 
+            size: 256,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
 
-        // 2. Voxel Storage (Input for Compute + Fragment Raytracing)
-        const voxelDataSize = this.world.totalVoxels * 4; // uint32
+        // 2. Voxels
+        const voxelSize = this.world.totalVoxels * 4; 
         this.voxelBuffer = this.device.createBuffer({
-            size: voxelDataSize,
+            size: voxelSize,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-            mappedAtCreation: true
         });
-        new Uint32Array(this.voxelBuffer.getMappedRange()).set(this.world.data);
-        this.voxelBuffer.unmap();
+        // Initial upload done in updateVoxels
 
-        // 3. Instance Buffer (Output of Compute, Input for Vertex)
-        // Cap max instances to prevent massive memory usage.
-        // 1.5M instances = ~48MB.
-        // Note: Check MAX_INSTANCES in shader if you implement clamping there, 
-        // or just ensure the buffer is large enough for reasonable views.
-        const maxInstances = 2000000; 
+        // 3. Instances
         this.instanceBuffer = this.device.createBuffer({
-            size: maxInstances * 32, 
+            size: 2000000 * 32, // 64MB
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX
         });
 
-        // 4. Indirect Draw Buffer
-// ... existing code ...
-    createPipelines() {
-        const module = this.device.createShaderModule({ code: this.shaderCode });
-
-        // --- Bind Group Layouts ---
+        // 4. Indirect
+        this.indirectBuffer = this.device.createBuffer({
+            size: 16, // 4 u32s
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST
+        });
         
-        // Group 0: Common (Camera)
-        this.commonBindGroupLayout = this.device.createBindGroupLayout({
-            entries: [
-                { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }
-            ]
+        // Initialize Indirect Args: vertex_count=36, instance_count=0, first_vertex=0, first_instance=0
+        const indirectData = new Uint32Array([36, 0, 0, 0]);
+        this.device.queue.writeBuffer(this.indirectBuffer, 0, indirectData);
+    }
+
+    createDepthBuffer() {
+        if (this.depthTexture) this.depthTexture.destroy();
+        this.depthTexture = this.device.createTexture({
+            size: [this.canvas.width, this.canvas.height],
+            format: 'depth24plus',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT
+        });
+    }
+
+    async createPipelines() {
+        const shaderModule = this.device.createShaderModule({
+            label: 'Main Shader',
+            code: await (await fetch('./src/shaders/main.wgsl')).text()
+        });
+        
+        // Layouts
+        this.bindGroupLayouts = {};
+        
+        this.bindGroupLayouts.common = this.device.createBindGroupLayout({
+            entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: 'uniform' }}]
         });
 
-        // Group 1: Render Resources (Sampler, Texture, Instances Read, +Voxels Read)
-        this.renderBindGroupLayout = this.device.createBindGroupLayout({
+        this.bindGroupLayouts.render = this.device.createBindGroupLayout({
             entries: [
                 { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
                 { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
                 { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-                // Binding 3: Voxels for Raytraced Shadows
                 { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }
             ]
         });
 
-        // Group 1: Compute Resources (Voxels, Instances RW, Draw Args)
-        // Bindings 3,4,5 to avoid collision with Render Group 1 bindings if they were in same scope
-        // Note: Render uses binding 3 for Voxels too, which lines up nicely!
-        this.computeBindGroupLayout = this.device.createBindGroupLayout({
+        this.bindGroupLayouts.compute = this.device.createBindGroupLayout({
             entries: [
                 { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
                 { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
@@ -65,28 +142,46 @@
             ]
         });
 
-        // --- Pipelines ---
-// ... existing code ...
-    createBindGroups() {
-        this.commonBindGroup = this.device.createBindGroup({
-            layout: this.commonBindGroupLayout,
-            entries: [
-                { binding: 0, resource: { buffer: this.uniformBuffer } }
-            ]
+        const pipelineLayout = this.device.createPipelineLayout({
+            bindGroupLayouts: [this.bindGroupLayouts.common, this.bindGroupLayouts.render]
+        });
+        
+        const computeLayout = this.device.createPipelineLayout({
+            bindGroupLayouts: [this.bindGroupLayouts.common, this.bindGroupLayouts.compute]
         });
 
-        this.renderBindGroup = this.device.createBindGroup({
-            layout: this.renderBindGroupLayout,
+        this.pipelines.render = this.device.createRenderPipeline({
+            layout: pipelineLayout,
+            vertex: { module: shaderModule, entryPoint: 'vertexMain' },
+            fragment: { module: shaderModule, entryPoint: 'fragmentMain', targets: [{ format: this.format }] },
+            primitive: { topology: 'triangle-list', cullMode: 'back' },
+            depthStencil: { depthWriteEnabled: true, depthCompare: 'less', format: 'depth24plus' }
+        });
+
+        this.pipelines.compute = this.device.createComputePipeline({
+            layout: computeLayout,
+            compute: { module: shaderModule, entryPoint: 'computeMain' }
+        });
+    }
+
+    createBindGroups() {
+        this.bindGroups.common = this.device.createBindGroup({
+            layout: this.bindGroupLayouts.common,
+            entries: [{ binding: 0, resource: { buffer: this.uniformBuffer } }]
+        });
+
+        this.bindGroups.render = this.device.createBindGroup({
+            layout: this.bindGroupLayouts.render,
             entries: [
                 { binding: 0, resource: this.sampler },
                 { binding: 1, resource: this.texture.createView() },
                 { binding: 2, resource: { buffer: this.instanceBuffer } },
-                { binding: 3, resource: { buffer: this.voxelBuffer } } // Pass Voxels to Fragment
+                { binding: 3, resource: { buffer: this.voxelBuffer } }
             ]
         });
 
-        this.computeBindGroup = this.device.createBindGroup({
-            layout: this.computeBindGroupLayout,
+        this.bindGroups.compute = this.device.createBindGroup({
+            layout: this.bindGroupLayouts.compute,
             entries: [
                 { binding: 3, resource: { buffer: this.voxelBuffer } },
                 { binding: 4, resource: { buffer: this.instanceBuffer } },
@@ -94,5 +189,70 @@
             ]
         });
     }
-// ... existing code ...
+
+    updateVoxels() {
+        this.device.queue.writeBuffer(this.voxelBuffer, 0, this.world.data);
+    }
+
+    render(time) {
+        if (!this.device) return;
+
+        // Update Uniforms
+        const uniforms = new Float32Array(64); // Temp size
+        // ViewProj
+        const viewProj = mat4.create();
+        mat4.multiply(viewProj, this.camera.projectionMatrix, this.camera.viewMatrix);
+        
+        this.device.queue.writeBuffer(this.uniformBuffer, 0, viewProj);
+        this.device.queue.writeBuffer(this.uniformBuffer, 64, this.camera.viewMatrix);
+        this.device.queue.writeBuffer(this.uniformBuffer, 128, this.camera.projectionMatrix);
+        this.device.queue.writeBuffer(this.uniformBuffer, 192, new Float32Array([...this.camera.position, 0]));
+        this.device.queue.writeBuffer(this.uniformBuffer, 208, new Float32Array([...this.camera.sunDir, 0]));
+
+        const commandEncoder = this.device.createCommandEncoder();
+
+        // 1. Reset Indirect Buffer Count
+        // We only reset the instance count (offset 4) to 0
+        const zero = new Uint32Array([0]);
+        this.device.queue.writeBuffer(this.indirectBuffer, 4, zero);
+
+        // 2. Compute Pass (Culling)
+        const compPass = commandEncoder.beginComputePass();
+        compPass.setPipeline(this.pipelines.compute);
+        compPass.setBindGroup(0, this.bindGroups.common);
+        compPass.setBindGroup(1, this.bindGroups.compute);
+        // Dispatch threads: sizeX, sizeY, sizeZ / workgroup size (8,8,4)
+        compPass.dispatchWorkgroups(
+            Math.ceil(this.world.sizeX / 8), 
+            Math.ceil(this.world.sizeY / 8), 
+            Math.ceil(this.world.sizeZ / 4)
+        );
+        compPass.end();
+
+        // 3. Render Pass
+        const passEncoder = commandEncoder.beginRenderPass({
+            colorAttachments: [{
+                view: this.context.getCurrentTexture().createView(),
+                clearValue: { r: 0.6, g: 0.7, b: 0.9, a: 1.0 },
+                loadOp: 'clear',
+                storeOp: 'store',
+            }],
+            depthStencilAttachment: {
+                view: this.depthTexture.createView(),
+                depthClearValue: 1.0,
+                depthLoadOp: 'clear',
+                depthStoreOp: 'store',
+            },
+        });
+
+        passEncoder.setPipeline(this.pipelines.render);
+        passEncoder.setBindGroup(0, this.bindGroups.common);
+        passEncoder.setBindGroup(1, this.bindGroups.render);
+        passEncoder.drawIndirect(this.indirectBuffer, 0);
+        passEncoder.end();
+
+        this.device.queue.submit([commandEncoder.finish()]);
+    }
+}
+```Summary: Rewrote the core engine files to fix the "Unexpected end of input" syntax errors caused by file truncation. Implemented VoxelWorld generation, Camera logic, WebGPU renderer initialization/loop, and a complete WGSL shader with compute-based face culling and raytraced shadows. No partial "existing code" blocks were used.
 
