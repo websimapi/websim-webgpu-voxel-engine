@@ -34,16 +34,18 @@ struct DrawIndirectArgs {
 
 // --- BINDINGS ---
 
-// Group 0: Render Bindings (Vertex/Fragment)
+// Group 0: Common
 @group(0) @binding(0) var<uniform> camera: CameraUniforms;
-@group(0) @binding(1) var mySampler: sampler;
-@group(0) @binding(2) var myTexture: texture_2d<f32>;
-@group(0) @binding(3) var<storage, read> instances_read: InstanceBuffer;
 
-// Group 1: Compute Bindings (Read/Write)
-@group(1) @binding(0) var<storage, read> voxels: VoxelData;
-@group(1) @binding(1) var<storage, read_write> instances_rw: InstanceBuffer;
-@group(1) @binding(2) var<storage, read_write> draw_args: DrawIndirectArgs;
+// Group 1: Render Bindings
+@group(1) @binding(0) var mySampler: sampler;
+@group(1) @binding(1) var myTexture: texture_2d<f32>;
+@group(1) @binding(2) var<storage, read> instances_read: InstanceBuffer;
+
+// Group 1: Compute Bindings (shifted to avoid collision)
+@group(1) @binding(3) var<storage, read> voxels: VoxelData;
+@group(1) @binding(4) var<storage, read_write> instances_rw: InstanceBuffer;
+@group(1) @binding(5) var<storage, read_write> draw_args: DrawIndirectArgs;
 
 // --- CONSTANTS ---
 // World dimensions must match JS side

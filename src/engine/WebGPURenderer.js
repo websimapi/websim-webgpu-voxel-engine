@@ -142,38 +142,43 @@ export class WebGPURenderer {
     createPipelines() {
         const module = this.device.createShaderModule({ code: this.shaderCode });
 
-        // --- Render Pipeline Layout ---
-        // Moved before Compute so we can share the Camera binding (Group 0)
+        // --- Bind Group Layouts ---
+        
+        // Group 0: Common (Camera)
+        this.commonBindGroupLayout = this.device.createBindGroupLayout({
+            entries: [
+                { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }
+            ]
+        });
+
+        // Group 1: Render Resources (Sampler, Texture, Instances Read)
         this.renderBindGroupLayout = this.device.createBindGroupLayout({
             entries: [
-                // Binding 0: Camera - Added COMPUTE visibility
-                { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
-                { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-                { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-                { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } } // instances_read
+                { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+                { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+                { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }
             ]
         });
 
-        // --- Compute Pipeline ---
+        // Group 1: Compute Resources (Voxels, Instances RW, Draw Args)
+        // Bindings 3,4,5 to avoid collision with Render Group 1 bindings if they were in same scope
         this.computeBindGroupLayout = this.device.createBindGroupLayout({
             entries: [
-                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } }, // voxels
-                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, // instances_rw
-                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }  // draw_args
+                { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+                { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+                { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }
             ]
         });
 
-        // Compute shader uses @group(0) for Camera and @group(1) for Compute Data
+        // --- Pipelines ---
+
         this.computePipeline = this.device.createComputePipeline({
-            layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.renderBindGroupLayout, this.computeBindGroupLayout] }),
+            layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.commonBindGroupLayout, this.computeBindGroupLayout] }),
             compute: { module, entryPoint: 'computeMain' }
         });
 
-        // --- Render Pipeline ---
-        // Layout already created
-
         this.renderPipeline = this.device.createRenderPipeline({
-            layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.renderBindGroupLayout] }),
+            layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.commonBindGroupLayout, this.renderBindGroupLayout] }),
             vertex: {
                 module,
                 entryPoint: 'vertexMain'
@@ -185,7 +190,7 @@ export class WebGPURenderer {
             },
             primitive: {
                 topology: 'triangle-list',
-                cullMode: 'none' // Disabled culling to prevent winding order issues during debug
+                cullMode: 'none'
             },
             depthStencil: {
                 depthWriteEnabled: true,
@@ -195,16 +200,16 @@ export class WebGPURenderer {
             multisample: { count: this.sampleCount }
         });
 
-        // --- Sky Pipeline ---
+        // Sky Pipeline (Unchanged)
         this.skyPipeline = this.device.createRenderPipeline({
-            layout: this.device.createPipelineLayout({ bindGroupLayouts: [] }), // No bindings for simple sky for now
+            layout: this.device.createPipelineLayout({ bindGroupLayouts: [] }),
             vertex: {
                 module,
                 entryPoint: 'skyVertex'
             },
             fragment: {
                 module,
-                entryPoint: 'skyMainReal', // using the gradient fallback
+                entryPoint: 'skyMainReal',
                 targets: [{ format: this.presentationFormat }]
             },
             primitive: {
@@ -212,7 +217,7 @@ export class WebGPURenderer {
             },
             depthStencil: {
                 depthWriteEnabled: false,
-                depthCompare: 'always', // Always draw (it's background)
+                depthCompare: 'always',
                 format: 'depth24plus'
             },
             multisample: { count: this.sampleCount }
@@ -220,22 +225,28 @@ export class WebGPURenderer {
     }
 
     createBindGroups() {
-        this.computeBindGroup = this.device.createBindGroup({
-            layout: this.computeBindGroupLayout,
+        this.commonBindGroup = this.device.createBindGroup({
+            layout: this.commonBindGroupLayout,
             entries: [
-                { binding: 0, resource: { buffer: this.voxelBuffer } },
-                { binding: 1, resource: { buffer: this.instanceBuffer } },
-                { binding: 2, resource: { buffer: this.indirectBuffer } }
+                { binding: 0, resource: { buffer: this.uniformBuffer } }
             ]
         });
 
         this.renderBindGroup = this.device.createBindGroup({
             layout: this.renderBindGroupLayout,
             entries: [
-                { binding: 0, resource: { buffer: this.uniformBuffer } },
-                { binding: 1, resource: this.sampler },
-                { binding: 2, resource: this.texture.createView() },
-                { binding: 3, resource: { buffer: this.instanceBuffer } }
+                { binding: 0, resource: this.sampler },
+                { binding: 1, resource: this.texture.createView() },
+                { binding: 2, resource: { buffer: this.instanceBuffer } }
+            ]
+        });
+
+        this.computeBindGroup = this.device.createBindGroup({
+            layout: this.computeBindGroupLayout,
+            entries: [
+                { binding: 3, resource: { buffer: this.voxelBuffer } },
+                { binding: 4, resource: { buffer: this.instanceBuffer } },
+                { binding: 5, resource: { buffer: this.indirectBuffer } }
             ]
         });
     }
@@ -248,25 +259,11 @@ export class WebGPURenderer {
     render(time) {
         // 1. Update Uniforms
         const uniformData = new Float32Array(32);
-        
-        // view_proj at offset 0
         uniformData.set(this.camera.viewProjMatrix); 
-        
-        // camera_pos at offset 64 (indices 16, 17, 18)
         uniformData.set(this.camera.position, 16); 
-        
-        // time at offset 80 bytes (index 20)
         uniformData[20] = time; 
         
-        // Sun Dir at offset 96 bytes (index 24) (padded after time?)
-        // Layout:
-        // 0-64: mat4
-        // 64-80: vec4 (cam pos)
-        // 80-84: f32 (time)
-        // 84-96: padding to 16 byte align?
-        // Struct alignment rules: vec3 is 16-byte aligned usually or packed?
-        // Let's assume explicit offsets in writeBuffer for safety or just put it at 24.
-        // vec3 sun_dir = normalize(0.5, 0.8, 0.3)
+        // Sun Dir
         let sun = vec3.fromValues(0.5, 0.8, 0.3);
         vec3.normalize(sun, sun);
         uniformData[24] = sun[0];
@@ -279,23 +276,14 @@ export class WebGPURenderer {
 
         // 2. Compute Pass (Culling)
         // Reset instance count in indirect buffer
-        const resetBuffer = new Uint32Array([0, 1, 0, 0]); // VertexCount (dummy), InstanceCount (0), ...
-        // Wait, IndirectDrawArgs: vertex_count, instance_count, first_vertex, first_instance
-        // We render 36 vertices per instance.
-        // So vertex_count = 36.
         const indirectArgs = new Uint32Array([36, 0, 0, 0]); 
         this.device.queue.writeBuffer(this.indirectBuffer, 0, indirectArgs);
 
         const passEncoder = commandEncoder.beginComputePass();
         passEncoder.setPipeline(this.computePipeline);
-        passEncoder.setBindGroup(0, this.renderBindGroup); // Bind Group 0 (Camera)
-        passEncoder.setBindGroup(1, this.computeBindGroup);
-        // Dispatch enough workgroups
-        // World 128x64x128
-        // Group 8x8x4 = 256 voxels per group
-        // X groups = 128/8 = 16
-        // Y groups = 64/8 = 8
-        // Z groups = 128/4 = 32
+        passEncoder.setBindGroup(0, this.commonBindGroup); // Group 0: Camera
+        passEncoder.setBindGroup(1, this.computeBindGroup); // Group 1: Compute Resources
+        
         passEncoder.dispatchWorkgroups(
             Math.ceil(this.world.sizeX / 8), 
             Math.ceil(this.world.sizeY / 8), 
@@ -308,7 +296,7 @@ export class WebGPURenderer {
             colorAttachments: [{
                 view: this.msaaTexture.createView(),
                 resolveTarget: this.context.getCurrentTexture().createView(),
-                clearValue: { r: 0.7, g: 0.8, b: 0.9, a: 1.0 }, // Horizon color clear
+                clearValue: { r: 0.7, g: 0.8, b: 0.9, a: 1.0 },
                 loadOp: 'clear',
                 storeOp: 'discard'
             }],
@@ -322,13 +310,14 @@ export class WebGPURenderer {
 
         const renderPass = commandEncoder.beginRenderPass(renderPassDescriptor);
         
-        // Draw Sky Background First (No depth write)
+        // Draw Sky Background
         renderPass.setPipeline(this.skyPipeline);
-        renderPass.draw(3); // Full screen triangle
+        renderPass.draw(3); 
 
         // Draw Voxels
         renderPass.setPipeline(this.renderPipeline);
-        renderPass.setBindGroup(0, this.renderBindGroup);
+        renderPass.setBindGroup(0, this.commonBindGroup); // Group 0: Camera
+        renderPass.setBindGroup(1, this.renderBindGroup); // Group 1: Render Resources
         renderPass.drawIndirect(this.indirectBuffer, 0);
         
         renderPass.end();
