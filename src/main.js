@@ -13,11 +13,13 @@ async function main() {
     const renderer = new WebGPURenderer(canvas, world, camera);
 
     try {
+        console.log("Main: Starting initialization...");
         await renderer.init();
+        console.log("Main: Initialization successful. Starting loop.");
         document.getElementById('init-overlay').classList.add('hidden');
     } catch (e) {
-        document.getElementById('status-text').innerText = "WebGPU not available or error occurred.";
-        console.error(e);
+        document.getElementById('status-text').innerText = "WebGPU Error: " + e.message;
+        console.error("Main: Initialization failed", e);
         return;
     }
     

@@ -10,10 +10,16 @@ export class WebGPURenderer {
     }
 
     async init() {
+        console.log("Renderer: Initializing WebGPU...");
         if (!navigator.gpu) throw new Error("WebGPU not supported");
         
+        console.log("Renderer: Requesting Adapter...");
         this.adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+        if (!this.adapter) throw new Error("No WebGPU Adapter found.");
+        
+        console.log("Renderer: Requesting Device...");
         this.device = await this.adapter.requestDevice();
+        console.log("Renderer: Device acquired.");
         this.context = this.canvas.getContext('webgpu');
         
         const format = navigator.gpu.getPreferredCanvasFormat();
@@ -35,14 +41,18 @@ export class WebGPURenderer {
         this.createPipelines();
         this.createBuffers();
         this.createBindGroups();
+        console.log("Renderer: Initialization complete.");
     }
     
     async loadResources() {
+        console.log("Renderer: Loading resources...");
         // Fetch shader text manually since ?raw isn't standard in raw browser modules
         const response = await fetch('./src/shaders/main.wgsl');
+        if (!response.ok) throw new Error(`Failed to fetch shader: ${response.statusText}`);
         this.shaderCode = await response.text();
 
         // Load Atlas
+        console.log("Renderer: Loading texture atlas...");
         const img = new Image();
         img.src = 'atlas.png';
         await img.decode();
