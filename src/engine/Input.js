@@ -10,8 +10,9 @@ export class Input {
         this.events = { jump: false, place: false, break: false };
 
         // Desktop
-        document.addEventListener('keydown', (e) => this.keys[e.code] = true);
-        document.addEventListener('keyup', (e) => this.keys[e.code] = false);
+        window.addEventListener('keydown', (e) => this.keys[e.code] = true);
+        window.addEventListener('keyup', (e) => this.keys[e.code] = false);
+        window.addEventListener('blur', () => { this.keys = {}; });
         
         canvas.addEventListener('mousedown', (e) => {
             if (!this.isPointerLocked && !this.isMobile) {
@@ -122,6 +123,13 @@ export class Input {
         if (this.keys['KeyS']) z -= 1;
         if (this.keys['KeyA']) x -= 1;
         if (this.keys['KeyD']) x += 1;
+
+        // Normalize
+        if (x !== 0 || z !== 0) {
+            const len = Math.sqrt(x*x + z*z);
+            x /= len;
+            z /= len;
+        }
         
         if (this.keys['Space']) this.camera.moveVertical(1, dt);
         if (this.keys['ShiftLeft']) this.camera.moveVertical(-1, dt);

@@ -85,6 +85,7 @@ export class WebGPURenderer {
 
     createBuffers() {
         // Uniforms: View(16), Proj(16), Pos(4), WorldSize(4), SunDir(4), Time(4) -> 48 floats -> 192 bytes
+        // Added InvViewProj(16) -> 64 bytes. Total 256 bytes.
         this.uniformBuffer = this.device.createBuffer({
             size: 256,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
@@ -182,6 +183,30 @@ export class WebGPURenderer {
             }
         });
 
+        // Sky Pipeline
+        const skyPipelineLayout = this.device.createPipelineLayout({
+            bindGroupLayouts: [this.commonLayout]
+        });
+
+        this.skyPipeline = this.device.createRenderPipeline({
+            layout: skyPipelineLayout,
+            vertex: {
+                module: shaderModule,
+                entryPoint: 'skyVertex'
+            },
+            fragment: {
+                module: shaderModule,
+                entryPoint: 'skyFragment',
+                targets: [{ format: format }]
+            },
+            primitive: { topology: 'triangle-list' },
+            depthStencil: {
+                depthWriteEnabled: false,
+                depthCompare: 'less-equal',
+                format: 'depth24plus'
+            }
+        });
+
         // --- Bind Groups ---
 
         this.commonBindGroup = this.device.createBindGroup({
@@ -231,15 +256,22 @@ export class WebGPURenderer {
     render(time) {
         if (!this.device || !this.pipeline) return;
 
-        // Update Uniforms
-        const uniforms = new Float32Array(48);
+        // Calc InvViewProj
+        const viewProj = mat4.create();
+        mat4.multiply(viewProj, this.camera.projectionMatrix, this.camera.viewMatrix);
+        const invViewProj = mat4.create();
+        mat4.invert(invViewProj, viewProj);
+
+        // Update Uniforms (Size 64 floats = 256 bytes)
+        const uniforms = new Float32Array(64);
         uniforms.set(this.camera.viewMatrix, 0);
         uniforms.set(this.camera.projectionMatrix, 16);
         uniforms.set(this.camera.position, 32);
-        // Pad 35
+        
         uniforms.set([this.world.sizeX, this.world.sizeY, this.world.sizeZ, 0], 36);
         uniforms.set([this.camera.sunDir[0], this.camera.sunDir[1], this.camera.sunDir[2], 0], 40);
-        uniforms.set([time, 0, 0, 0], 44);
+        uniforms.set([time, 0, 0, 0], 44); // 44..47
+        uniforms.set(invViewProj, 48); 
 
         this.device.queue.writeBuffer(this.uniformBuffer, 0, uniforms);
 
@@ -282,6 +314,12 @@ export class WebGPURenderer {
         pass.setBindGroup(1, this.emptyBindGroup); // Placeholder for Group 1
         pass.setBindGroup(2, this.renderBindGroup); // Actual Render Group
         pass.drawIndirect(this.indirectBuffer, 0);
+
+        // Sky Pass
+        pass.setPipeline(this.skyPipeline);
+        pass.setBindGroup(0, this.commonBindGroup);
+        pass.draw(3);
+
         pass.end();
 
         this.device.queue.submit([commandEncoder.finish()]);
