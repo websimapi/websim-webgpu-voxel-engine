@@ -3,51 +3,65 @@ import { vec3 } from 'gl-matrix';
 export class VoxelWorld {
     constructor(device) {
         this.device = device;
-        this.size = 64; // 64x64x64
-        this.totalVoxels = this.size * this.size * this.size;
+        // Massive Chunk Rendering: 128x64x128
+        // This is 8x larger in X/Z than before.
+        this.sizeX = 128;
+        this.sizeY = 64;
+        this.sizeZ = 128;
+        this.totalVoxels = this.sizeX * this.sizeY * this.sizeZ;
         
-        // Data: 0=Air, 1=Grass, 2=Stone, 3=Dirt, 4=Wood
+        // Data: 0=Air, 1=Grass, 2=Stone, 3=Dirt, 4=Wood, 5=Leaves
         this.data = new Uint32Array(this.totalVoxels);
         this.generateTerrain();
     }
 
     generateTerrain() {
-        // Simple procedural terrain
-        for (let x = 0; x < this.size; x++) {
-            for (let z = 0; z < this.size; z++) {
-                // Perlin noise replacement (simple sine waves for demo independence)
-                const h1 = Math.sin(x * 0.1) * 4;
-                const h2 = Math.cos(z * 0.1) * 4;
-                const height = Math.floor(16 + h1 + h2);
+        // Pseudo-random noise function
+        const noise = (x, z) => {
+            const sin = Math.sin;
+            const cos = Math.cos;
+            return sin(x * 0.05) * 6 + cos(z * 0.05) * 6 + sin(x * 0.15 + z * 0.05) * 2;
+        };
+
+        for (let x = 0; x < this.sizeX; x++) {
+            for (let z = 0; z < this.sizeZ; z++) {
+                const h = 20 + noise(x, z);
+                const height = Math.floor(Math.max(1, Math.min(this.sizeY - 1, h)));
                 
-                for (let y = 0; y < this.size; y++) {
-                    let idx = x + y * this.size + z * this.size * this.size;
+                for (let y = 0; y < this.sizeY; y++) {
+                    let idx = this.getIndex(x, y, z);
                     
-                    if (y < height - 3) this.data[idx] = 2; // Stone
-                    else if (y < height) this.data[idx] = 3; // Dirt
-                    else if (y === height) this.data[idx] = 1; // Grass
-                    else this.data[idx] = 0; // Air
+                    if (y === height) this.data[idx] = 1; // Grass
+                    else if (y > height - 4 && y < height) this.data[idx] = 3; // Dirt
+                    else if (y <= height - 4) this.data[idx] = 2; // Stone
+                }
+
+                // Random trees
+                if (x > 5 && x < this.sizeX - 5 && z > 5 && z < this.sizeZ - 5) {
+                    if (height > 10 && Math.random() < 0.01) {
+                        this.addTree(x, height + 1, z);
+                    }
                 }
             }
         }
+    }
 
-        // Add a tree
-        this.addTree(32, 20, 32);
+    getIndex(x, y, z) {
+        return x + y * this.sizeX + z * this.sizeX * this.sizeY;
     }
 
     addTree(bx, by, bz) {
-        // Find ground
-        let gy = this.size - 1;
-        while(gy > 0 && this.getVoxel(bx, gy, bz) === 0) gy--;
-        
         // Trunk
-        for(let i=1; i<=5; i++) this.setVoxel(bx, gy+i, bz, 4);
-        // Leaves (Green Stone for demo as no leaf texture)
+        for(let i=0; i<5; i++) this.setVoxel(bx, by+i, bz, 4);
+        // Leaves
         for(let x=-2; x<=2; x++) {
-            for(let y=4; y<=6; y++) {
+            for(let y=3; y<=5; y++) {
                 for(let z=-2; z<=2; z++) {
-                    if (Math.abs(x)+Math.abs(y-5)+Math.abs(z) < 4) {
-                         this.setVoxel(bx+x, gy+y, bz+z, 1);
+                    if (Math.abs(x) + Math.abs(y-3) + Math.abs(z) < 4) {
+                         // Use type 1 (Grass) as leaves since we only have 4 textures in atlas
+                         // Ideally we would update atlas, but using grass is a fine placeholder
+                         if (this.getVoxel(bx+x, by+y, bz+z) === 0)
+                            this.setVoxel(bx+x, by+y, bz+z, 1);
                     }
                 }
             }
@@ -55,13 +69,13 @@ export class VoxelWorld {
     }
 
     getVoxel(x, y, z) {
-        if (x<0 || y<0 || z<0 || x>=this.size || y>=this.size || z>=this.size) return 0;
-        return this.data[x + y * this.size + z * this.size * this.size];
+        if (x<0 || y<0 || z<0 || x>=this.sizeX || y>=this.sizeY || z>=this.sizeZ) return 0;
+        return this.data[this.getIndex(x,y,z)];
     }
 
     setVoxel(x, y, z, val) {
-        if (x<0 || y<0 || z<0 || x>=this.size || y>=this.size || z>=this.size) return;
-        this.data[x + y * this.size + z * this.size * this.size] = val;
+        if (x<0 || y<0 || z<0 || x>=this.sizeX || y>=this.sizeY || z>=this.sizeZ) return;
+        this.data[this.getIndex(x,y,z)] = val;
     }
 
     // Raycasting for interaction

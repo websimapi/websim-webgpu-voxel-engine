@@ -2,7 +2,8 @@ import { mat4, quat, vec3 } from 'gl-matrix';
 
 export class Camera {
     constructor(canvas) {
-        this.position = vec3.fromValues(32, 40, 32);
+        // Center of the new 128x64x128 world
+        this.position = vec3.fromValues(64, 40, 64);
         this.quaternion = quat.create();
         // Look slightly down
         quat.rotateX(this.quaternion, this.quaternion, Math.PI / 8);

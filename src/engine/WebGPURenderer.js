@@ -1,4 +1,4 @@
-import { mat4 } from 'gl-matrix';
+import { mat4, vec3 } from 'gl-matrix';
 
 export class WebGPURenderer {
     constructor(canvas, world, camera) {
@@ -89,8 +89,8 @@ export class WebGPURenderer {
 
     createBuffers() {
         // 1. Camera Uniform
-        // Structure: mat4 (64) + vec4 (16) + f32 (4) + padding
-        // Using 128 bytes to ensure alignment and space
+        // Structure: mat4 (64) + vec4 (16) + f32 (4) + vec3 (12) + padding
+        // Updated for Sun Dir
         this.uniformBuffer = this.device.createBuffer({
             size: 128, 
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
@@ -192,6 +192,29 @@ export class WebGPURenderer {
             },
             multisample: { count: this.sampleCount }
         });
+
+        // --- Sky Pipeline ---
+        this.skyPipeline = this.device.createRenderPipeline({
+            layout: this.device.createPipelineLayout({ bindGroupLayouts: [] }), // No bindings for simple sky for now
+            vertex: {
+                module,
+                entryPoint: 'skyVertex'
+            },
+            fragment: {
+                module,
+                entryPoint: 'skyMainReal', // using the gradient fallback
+                targets: [{ format: this.presentationFormat }]
+            },
+            primitive: {
+                topology: 'triangle-list',
+            },
+            depthStencil: {
+                depthWriteEnabled: false,
+                depthCompare: 'always', // Always draw (it's background)
+                format: 'depth24plus'
+            },
+            multisample: { count: this.sampleCount }
+        });
     }
 
     createBindGroups() {
@@ -222,19 +245,31 @@ export class WebGPURenderer {
 
     render(time) {
         // 1. Update Uniforms
-        // Using 32 floats (128 bytes) to match buffer size
         const uniformData = new Float32Array(32);
         
-        // view_proj at offset 0 (0-64 bytes)
+        // view_proj at offset 0
         uniformData.set(this.camera.viewProjMatrix); 
         
-        // camera_pos at offset 64 (indices 16, 17, 18 for x,y,z). 
-        // Index 19 corresponds to w component, used as padding here.
+        // camera_pos at offset 64 (indices 16, 17, 18)
         uniformData.set(this.camera.position, 16); 
         
-        // time at offset 80 bytes. 
-        // 80 bytes / 4 bytes per float = index 20.
+        // time at offset 80 bytes (index 20)
         uniformData[20] = time; 
+        
+        // Sun Dir at offset 96 bytes (index 24) (padded after time?)
+        // Layout:
+        // 0-64: mat4
+        // 64-80: vec4 (cam pos)
+        // 80-84: f32 (time)
+        // 84-96: padding to 16 byte align?
+        // Struct alignment rules: vec3 is 16-byte aligned usually or packed?
+        // Let's assume explicit offsets in writeBuffer for safety or just put it at 24.
+        // vec3 sun_dir = normalize(0.5, 0.8, 0.3)
+        let sun = vec3.fromValues(0.5, 0.8, 0.3);
+        vec3.normalize(sun, sun);
+        uniformData[24] = sun[0];
+        uniformData[25] = sun[1];
+        uniformData[26] = sun[2];
         
         this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData);
 
@@ -242,15 +277,27 @@ export class WebGPURenderer {
 
         // 2. Compute Pass (Culling)
         // Reset instance count in indirect buffer
-        const resetBuffer = new Uint32Array([36, 0, 0, 0]); // VertexCount (36), InstanceCount (0), ...
-        this.device.queue.writeBuffer(this.indirectBuffer, 0, resetBuffer);
+        const resetBuffer = new Uint32Array([0, 1, 0, 0]); // VertexCount (dummy), InstanceCount (0), ...
+        // Wait, IndirectDrawArgs: vertex_count, instance_count, first_vertex, first_instance
+        // We render 36 vertices per instance.
+        // So vertex_count = 36.
+        const indirectArgs = new Uint32Array([36, 0, 0, 0]); 
+        this.device.queue.writeBuffer(this.indirectBuffer, 0, indirectArgs);
 
         const passEncoder = commandEncoder.beginComputePass();
         passEncoder.setPipeline(this.computePipeline);
-        // Compute shader uses @group(1)
         passEncoder.setBindGroup(1, this.computeBindGroup);
-        // Dispatch enough workgroups to cover world (Size/8)
-        passEncoder.dispatchWorkgroups(this.world.size / 8, this.world.size / 8, this.world.size / 4);
+        // Dispatch enough workgroups
+        // World 128x64x128
+        // Group 8x8x4 = 256 voxels per group
+        // X groups = 128/8 = 16
+        // Y groups = 64/8 = 8
+        // Z groups = 128/4 = 32
+        passEncoder.dispatchWorkgroups(
+            Math.ceil(this.world.sizeX / 8), 
+            Math.ceil(this.world.sizeY / 8), 
+            Math.ceil(this.world.sizeZ / 4)
+        );
         passEncoder.end();
 
         // 3. Render Pass
@@ -258,7 +305,7 @@ export class WebGPURenderer {
             colorAttachments: [{
                 view: this.msaaTexture.createView(),
                 resolveTarget: this.context.getCurrentTexture().createView(),
-                clearValue: { r: 0.07, g: 0.07, b: 0.07, a: 1.0 },
+                clearValue: { r: 0.7, g: 0.8, b: 0.9, a: 1.0 }, // Horizon color clear
                 loadOp: 'clear',
                 storeOp: 'discard'
             }],
@@ -271,10 +318,16 @@ export class WebGPURenderer {
         };
 
         const renderPass = commandEncoder.beginRenderPass(renderPassDescriptor);
+        
+        // Draw Sky Background First (No depth write)
+        renderPass.setPipeline(this.skyPipeline);
+        renderPass.draw(3); // Full screen triangle
+
+        // Draw Voxels
         renderPass.setPipeline(this.renderPipeline);
-        // Render shader uses @group(0)
         renderPass.setBindGroup(0, this.renderBindGroup);
         renderPass.drawIndirect(this.indirectBuffer, 0);
+        
         renderPass.end();
 
         this.device.queue.submit([commandEncoder.finish()]);
