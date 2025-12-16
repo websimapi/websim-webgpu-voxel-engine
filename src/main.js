@@ -57,7 +57,7 @@ async function init() {
             const inputState = input.update(dt);
             
             // Movement Logic
-            const speed = inputState.keys['ShiftLeft'] ? 25 : 10;
+            const speed = (input.keys && input.keys['ShiftLeft']) ? 25 : 10;
             const rotSpeed = 0.003;
             
             // Camera Rotation
