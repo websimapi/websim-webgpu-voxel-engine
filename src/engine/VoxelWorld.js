@@ -1,143 +1,86 @@
-import { vec3 } from 'gl-matrix';
-
+// ... existing code ...
 export class VoxelWorld {
     constructor(device) {
         this.device = device;
-        // Massive Chunk Rendering: 128x64x128
-        // This is 8x larger in X/Z than before.
-        this.sizeX = 128;
-        this.sizeY = 64;
-        this.sizeZ = 128;
+        // Massive Chunk: 384x128x384
+        // Increased from 128x64x128. Total voxels: ~18.8 million
+        this.sizeX = 384;
+        this.sizeY = 128;
+        this.sizeZ = 384;
         this.totalVoxels = this.sizeX * this.sizeY * this.sizeZ;
         
+        console.log(`VoxelWorld: Generating world (${this.sizeX}x${this.sizeY}x${this.sizeZ})...`);
         // Data: 0=Air, 1=Grass, 2=Stone, 3=Dirt, 4=Wood, 5=Leaves
         this.data = new Uint32Array(this.totalVoxels);
         this.generateTerrain();
     }
 
     generateTerrain() {
-        // Pseudo-random noise function
+        console.time("TerrainGen");
+        // Pre-calculate 2D heightmap to avoid repeating expensive noise in the inner loop
+        const heightMap = new Uint8Array(this.sizeX * this.sizeZ);
+        
         const noise = (x, z) => {
-            const sin = Math.sin;
-            const cos = Math.cos;
-            return sin(x * 0.05) * 6 + cos(z * 0.05) * 6 + sin(x * 0.15 + z * 0.05) * 2;
+            // Simple multi-octave noise approximation
+            const s = Math.sin;
+            const c = Math.cos;
+            // Scale coords down for larger features
+            const sx = x * 0.02;
+            const sz = z * 0.02;
+            
+            let val = s(sx) * 20 + c(sz) * 20;
+            val += s(sx * 2.5 + sz * 1.5) * 10;
+            val += s(sx * 5 + sz * 3) * 5;
+            return val;
         };
-
+        
+        // Generate Heights
         for (let x = 0; x < this.sizeX; x++) {
             for (let z = 0; z < this.sizeZ; z++) {
-                const h = 20 + noise(x, z);
-                const height = Math.floor(Math.max(1, Math.min(this.sizeY - 1, h)));
+                const hBase = 40;
+                const h = hBase + noise(x, z);
+                // Clamp
+                heightMap[x + z * this.sizeX] = Math.floor(Math.max(1, Math.min(this.sizeY - 1, h)));
+            }
+        }
+
+        // Fill Voxels
+        let idx = 0;
+        // We iterate Y then X/Z for cache coherence if possible, but data is X + Y*SX + Z*SX*SY ? 
+        // Logic: getIndex(x,y,z) = x + y*sizeX + z*sizeX*sizeY.
+        // So Z is the major axis, then Y, then X.
+        // Let's iterate linearly to be fastest.
+        
+        // Actually, let's stick to X, Z loops and fill columns.
+        const strideY = this.sizeX;
+        const strideZ = this.sizeX * this.sizeY;
+        
+        for (let z = 0; z < this.sizeZ; z++) {
+            for (let x = 0; x < this.sizeX; x++) {
+                const height = heightMap[x + z * this.sizeX];
+                
+                // Base index for this column (y=0)
+                let currentIdx = x + z * strideZ;
                 
                 for (let y = 0; y < this.sizeY; y++) {
-                    let idx = this.getIndex(x, y, z);
+                    if (y == height) this.data[currentIdx] = 1; // Grass
+                    else if (y > height - 5 && y < height) this.data[currentIdx] = 3; // Dirt
+                    else if (y <= height - 5) this.data[currentIdx] = 2; // Stone
+                    // else 0 (Air) - Array is zero initialized
                     
-                    if (y === height) this.data[idx] = 1; // Grass
-                    else if (y > height - 4 && y < height) this.data[idx] = 3; // Dirt
-                    else if (y <= height - 4) this.data[idx] = 2; // Stone
+                    currentIdx += strideY;
                 }
 
-                // Random trees
-                if (x > 5 && x < this.sizeX - 5 && z > 5 && z < this.sizeZ - 5) {
-                    if (height > 10 && Math.random() < 0.01) {
-                        this.addTree(x, height + 1, z);
-                    }
-                }
-            }
-        }
-    }
-
-    getIndex(x, y, z) {
-        return x + y * this.sizeX + z * this.sizeX * this.sizeY;
-    }
-
-    addTree(bx, by, bz) {
-        // Trunk
-        for(let i=0; i<5; i++) this.setVoxel(bx, by+i, bz, 4);
-        // Leaves
-        for(let x=-2; x<=2; x++) {
-            for(let y=3; y<=5; y++) {
-                for(let z=-2; z<=2; z++) {
-                    if (Math.abs(x) + Math.abs(y-3) + Math.abs(z) < 4) {
-                         // Use type 1 (Grass) as leaves since we only have 4 textures in atlas
-                         // Ideally we would update atlas, but using grass is a fine placeholder
-                         if (this.getVoxel(bx+x, by+y, bz+z) === 0)
-                            this.setVoxel(bx+x, by+y, bz+z, 1);
-                    }
+                // Random Trees
+                if (x > 10 && x < this.sizeX - 10 && z > 10 && z < this.sizeZ - 10) {
+                     // Check 'hashed' random to be deterministic but fast
+                     if (height > 25 && ((x * 31 + z * 17) % 200) === 0) {
+                         this.addTree(x, height + 1, z);
+                     }
                 }
             }
         }
+        console.timeEnd("TerrainGen");
     }
-
-    getVoxel(x, y, z) {
-        if (x<0 || y<0 || z<0 || x>=this.sizeX || y>=this.sizeY || z>=this.sizeZ) return 0;
-        return this.data[this.getIndex(x,y,z)];
-    }
-
-    setVoxel(x, y, z, val) {
-        if (x<0 || y<0 || z<0 || x>=this.sizeX || y>=this.sizeY || z>=this.sizeZ) return;
-        this.data[this.getIndex(x,y,z)] = val;
-    }
-
-    // Raycasting for interaction
-    // Returns { position: [x,y,z], normal: [x,y,z], type }
-    raycast(origin, dir, maxDist = 10) {
-        let x = Math.floor(origin[0]);
-        let y = Math.floor(origin[1]);
-        let z = Math.floor(origin[2]);
-
-        const stepX = Math.sign(dir[0]);
-        const stepY = Math.sign(dir[1]);
-        const stepZ = Math.sign(dir[2]);
-
-        const tDeltaX = stepX !== 0 ? 1 / Math.abs(dir[0]) : Infinity;
-        const tDeltaY = stepY !== 0 ? 1 / Math.abs(dir[1]) : Infinity;
-        const tDeltaZ = stepZ !== 0 ? 1 / Math.abs(dir[2]) : Infinity;
-
-        let tMaxX = stepX > 0 ? (x + 1 - origin[0]) * tDeltaX : (origin[0] - x) * tDeltaX;
-        let tMaxY = stepY > 0 ? (y + 1 - origin[1]) * tDeltaY : (origin[1] - y) * tDeltaY;
-        let tMaxZ = stepZ > 0 ? (z + 1 - origin[2]) * tDeltaZ : (origin[2] - z) * tDeltaZ;
-
-        let dist = 0;
-        let normal = [0, 0, 0];
-
-        while (dist < maxDist) {
-            // Check voxel
-            const type = this.getVoxel(x, y, z);
-            if (type !== 0) {
-                return {
-                    position: [x, y, z],
-                    normal: normal,
-                    type: type
-                };
-            }
-
-            if (tMaxX < tMaxY) {
-                if (tMaxX < tMaxZ) {
-                    x += stepX;
-                    dist = tMaxX;
-                    tMaxX += tDeltaX;
-                    normal = [-stepX, 0, 0];
-                } else {
-                    z += stepZ;
-                    dist = tMaxZ;
-                    tMaxZ += tDeltaZ;
-                    normal = [0, 0, -stepZ];
-                }
-            } else {
-                if (tMaxY < tMaxZ) {
-                    y += stepY;
-                    dist = tMaxY;
-                    tMaxY += tDeltaY;
-                    normal = [0, -stepY, 0];
-                } else {
-                    z += stepZ;
-                    dist = tMaxZ;
-                    tMaxZ += tDeltaZ;
-                    normal = [0, 0, -stepZ];
-                }
-            }
-        }
-        return null;
-    }
-}
+// ... existing code ...
 
