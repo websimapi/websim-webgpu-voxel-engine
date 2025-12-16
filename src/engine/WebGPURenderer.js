@@ -142,6 +142,18 @@ export class WebGPURenderer {
     createPipelines() {
         const module = this.device.createShaderModule({ code: this.shaderCode });
 
+        // --- Render Pipeline Layout ---
+        // Moved before Compute so we can share the Camera binding (Group 0)
+        this.renderBindGroupLayout = this.device.createBindGroupLayout({
+            entries: [
+                // Binding 0: Camera - Added COMPUTE visibility
+                { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+                { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+                { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+                { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } } // instances_read
+            ]
+        });
+
         // --- Compute Pipeline ---
         this.computeBindGroupLayout = this.device.createBindGroupLayout({
             entries: [
@@ -151,24 +163,14 @@ export class WebGPURenderer {
             ]
         });
 
-        // Compute shader uses @group(1), so we need a layout that accommodates that.
-        // We use an empty layout for group(0).
-        const emptyLayout = this.device.createBindGroupLayout({ entries: [] });
-
+        // Compute shader uses @group(0) for Camera and @group(1) for Compute Data
         this.computePipeline = this.device.createComputePipeline({
-            layout: this.device.createPipelineLayout({ bindGroupLayouts: [emptyLayout, this.computeBindGroupLayout] }),
+            layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.renderBindGroupLayout, this.computeBindGroupLayout] }),
             compute: { module, entryPoint: 'computeMain' }
         });
 
         // --- Render Pipeline ---
-        this.renderBindGroupLayout = this.device.createBindGroupLayout({
-            entries: [
-                { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-                { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-                { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-                { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } } // instances_read
-            ]
-        });
+        // Layout already created
 
         this.renderPipeline = this.device.createRenderPipeline({
             layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.renderBindGroupLayout] }),
@@ -286,6 +288,7 @@ export class WebGPURenderer {
 
         const passEncoder = commandEncoder.beginComputePass();
         passEncoder.setPipeline(this.computePipeline);
+        passEncoder.setBindGroup(0, this.renderBindGroup); // Bind Group 0 (Camera)
         passEncoder.setBindGroup(1, this.computeBindGroup);
         // Dispatch enough workgroups
         // World 128x64x128
