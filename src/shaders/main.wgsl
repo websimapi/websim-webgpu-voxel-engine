@@ -4,7 +4,6 @@ struct CameraUniforms {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
     time: f32,
-    padding: vec3<f32>,
 };
 
 struct VoxelData {

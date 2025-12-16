@@ -89,8 +89,10 @@ export class WebGPURenderer {
 
     createBuffers() {
         // 1. Camera Uniform
+        // Structure: mat4 (64) + vec4 (16) + f32 (4) + padding
+        // Using 128 bytes to ensure alignment and space
         this.uniformBuffer = this.device.createBuffer({
-            size: 64 + 16 + 16, // mat4 + vec4 + misc
+            size: 128, 
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
 
@@ -220,10 +222,20 @@ export class WebGPURenderer {
 
     render(time) {
         // 1. Update Uniforms
-        const uniformData = new Float32Array(20);
-        uniformData.set(this.camera.viewProjMatrix); // 16
-        uniformData.set(this.camera.position, 16); // 3
-        uniformData[19] = time;
+        // Using 32 floats (128 bytes) to match buffer size
+        const uniformData = new Float32Array(32);
+        
+        // view_proj at offset 0 (0-64 bytes)
+        uniformData.set(this.camera.viewProjMatrix); 
+        
+        // camera_pos at offset 64 (indices 16, 17, 18 for x,y,z). 
+        // Index 19 corresponds to w component, used as padding here.
+        uniformData.set(this.camera.position, 16); 
+        
+        // time at offset 80 bytes. 
+        // 80 bytes / 4 bytes per float = index 20.
+        uniformData[20] = time; 
+        
         this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData);
 
         const commandEncoder = this.device.createCommandEncoder();
