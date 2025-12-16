@@ -33,12 +33,15 @@ struct DrawIndirectArgs {
 
 // --- BINDINGS ---
 
+// Group 0: Render Bindings (Vertex/Fragment)
 @group(0) @binding(0) var<uniform> camera: CameraUniforms;
 @group(0) @binding(1) var mySampler: sampler;
 @group(0) @binding(2) var myTexture: texture_2d<f32>;
+@group(0) @binding(3) var<storage, read> instances_read: InstanceBuffer;
 
+// Group 1: Compute Bindings (Read/Write)
 @group(1) @binding(0) var<storage, read> voxels: VoxelData;
-@group(1) @binding(1) var<storage, read_write> instances: InstanceBuffer;
+@group(1) @binding(1) var<storage, read_write> instances_rw: InstanceBuffer;
 @group(1) @binding(2) var<storage, read_write> draw_args: DrawIndirectArgs;
 
 // --- CONSTANTS ---
@@ -84,9 +87,9 @@ fn computeMain(@builtin(global_invocation_id) id: vec3<u32>) {
     // Atomic add to get index
     let index = atomicAdd(&draw_args.instance_count, 1u);
 
-    instances.instances[index].position = vec3<f32>(f32(x), f32(y), f32(z));
-    instances.instances[index].type_id = voxel_type;
-    instances.instances[index].face_mask = mask;
+    instances_rw.instances[index].position = vec3<f32>(f32(x), f32(y), f32(z));
+    instances_rw.instances[index].type_id = voxel_type;
+    instances_rw.instances[index].face_mask = mask;
 }
 
 // --- VERTEX SHADER ---
@@ -129,7 +132,7 @@ fn vertexMain(
     @builtin(vertex_index) v_idx: u32,
     @builtin(instance_index) i_idx: u32
 ) -> VertexOutput {
-    let instance = instances.instances[i_idx];
+    let instance = instances_read.instances[i_idx];
     
     // Logic to only draw visible faces is usually done by index buffer manipulation,
     // but for this simplified "AAA" demo using indirect draw, we just pass all vertices

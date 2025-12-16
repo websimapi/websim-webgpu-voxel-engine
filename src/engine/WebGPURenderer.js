@@ -143,14 +143,18 @@ export class WebGPURenderer {
         // --- Compute Pipeline ---
         this.computeBindGroupLayout = this.device.createBindGroupLayout({
             entries: [
-                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }
+                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } }, // voxels
+                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, // instances_rw
+                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }  // draw_args
             ]
         });
 
+        // Compute shader uses @group(1), so we need a layout that accommodates that.
+        // We use an empty layout for group(0).
+        const emptyLayout = this.device.createBindGroupLayout({ entries: [] });
+
         this.computePipeline = this.device.createComputePipeline({
-            layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.computeBindGroupLayout] }),
+            layout: this.device.createPipelineLayout({ bindGroupLayouts: [emptyLayout, this.computeBindGroupLayout] }),
             compute: { module, entryPoint: 'computeMain' }
         });
 
@@ -159,7 +163,8 @@ export class WebGPURenderer {
             entries: [
                 { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
                 { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-                { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} }
+                { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+                { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } } // instances_read
             ]
         });
 
@@ -202,7 +207,8 @@ export class WebGPURenderer {
             entries: [
                 { binding: 0, resource: { buffer: this.uniformBuffer } },
                 { binding: 1, resource: this.sampler },
-                { binding: 2, resource: this.texture.createView() }
+                { binding: 2, resource: this.texture.createView() },
+                { binding: 3, resource: { buffer: this.instanceBuffer } }
             ]
         });
     }
@@ -229,7 +235,8 @@ export class WebGPURenderer {
 
         const passEncoder = commandEncoder.beginComputePass();
         passEncoder.setPipeline(this.computePipeline);
-        passEncoder.setBindGroup(0, this.computeBindGroup);
+        // Compute shader uses @group(1)
+        passEncoder.setBindGroup(1, this.computeBindGroup);
         // Dispatch enough workgroups to cover world (Size/8)
         passEncoder.dispatchWorkgroups(this.world.size / 8, this.world.size / 8, this.world.size / 4);
         passEncoder.end();
@@ -253,6 +260,7 @@ export class WebGPURenderer {
 
         const renderPass = commandEncoder.beginRenderPass(renderPassDescriptor);
         renderPass.setPipeline(this.renderPipeline);
+        // Render shader uses @group(0)
         renderPass.setBindGroup(0, this.renderBindGroup);
         renderPass.drawIndirect(this.indirectBuffer, 0);
         renderPass.end();
